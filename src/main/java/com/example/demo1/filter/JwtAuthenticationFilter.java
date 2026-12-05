@@ -2,13 +2,11 @@
 package com.example.demo1.filter;
 
 import java.io.IOException;
-import java.util.List;
 
-import org.springframework.http.HttpHeaders;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -43,36 +41,41 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             FilterChain filterChain)
             throws ServletException, IOException {
 
-        String authHeader =
-                request.getHeader(HttpHeaders.AUTHORIZATION);
+        // Get Authorization header
+        String authHeader = request.getHeader("Authorization");
 
+        // Allow requests without a JWT token to continue
         if (authHeader == null || !authHeader.startsWith("Bearer ")) {
             filterChain.doFilter(request, response);
             return;
         }
 
+        // Extract JWT token
         String token = authHeader.substring(7);
 
         try {
+            // Extract username from token
             String username = jwtService.extractUsername(token);
 
-            if (username != null
-                    && SecurityContextHolder.getContext()
-                    .getAuthentication() == null) {
+            if (username != null &&
+                    SecurityContextHolder.getContext().getAuthentication() == null) {
 
+                // Find user in database
                 User user = userRepository.findByUsername(username)
                         .orElse(null);
 
-                if (user != null
-                        && jwtService.isTokenValid(token, username)) {
+                if (user != null &&
+                        jwtService.isTokenValid(token, username)) {
 
+                    // Convert database User into Spring Security UserDetails
                     UserDetails userDetails =
-                            new org.springframework.security.core.userdetails.User(
-                                    user.getUsername(),
-                                    user.getPassword(),
-                                    List.of(new SimpleGrantedAuthority("ROLE_USER"))
-                            );
+                            org.springframework.security.core.userdetails.User
+                                    .withUsername(user.getUsername())
+                                    .password(user.getPassword())
+                                    .authorities("ROLE_USER")
+                                    .build();
 
+                    // Create authentication object
                     UsernamePasswordAuthenticationToken authentication =
                             new UsernamePasswordAuthenticationToken(
                                     userDetails,
@@ -80,21 +83,25 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                                     userDetails.getAuthorities()
                             );
 
+                    // Set request details
                     authentication.setDetails(
-                            new org.springframework.security.web.authentication
-                                    .WebAuthenticationDetailsSource()
+                            new WebAuthenticationDetailsSource()
                                     .buildDetails(request)
                     );
 
+                    // Store authentication
                     SecurityContextHolder.getContext()
                             .setAuthentication(authentication);
                 }
             }
 
         } catch (JwtException | IllegalArgumentException exception) {
+
+            // Clear authentication for invalid or expired tokens
             SecurityContextHolder.clearContext();
         }
 
+        // Continue filter chain
         filterChain.doFilter(request, response);
     }
 }
